@@ -1,0 +1,6 @@
+{"before": "0", "visible": [], "simulated": true}
+{"before": "2", "visible": ["0"], "simulated": true}
+{"before": "4", "visible": ["0", "2"], "simulated": true}
+{"before": "6", "visible": ["0", "2", "4"], "simulated": true}
+{"before": "8", "visible": ["0", "2", "4"], "simulated": true}
+{"before": "10", "visible": ["8"], "simulated": true}

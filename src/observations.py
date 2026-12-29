@@ -15,12 +15,14 @@ class Read:
     numbered: bool = False
     search: bool = False
     tail: int = 0
+    call_id: str = ""
 
 
 @dataclass
 class Edit:
     path: str
     hunks: list
+    call_id: str = ""
 
 
 def relative(path, cwd, root):

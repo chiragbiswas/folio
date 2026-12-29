@@ -1,11 +1,11 @@
-"""Version-aware accounting. Only confirmed, complete source rows enter the budget."""
+"""Version-aware accounting. Confirmed, complete source rows enter the budget."""
 import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from observations import Edit
+from .observations import Edit
 
 
 @dataclass(eq=False)
@@ -20,6 +20,7 @@ class Line:
 class Step:
     number: int
     status: str
+    call_id: str = ""
     rows: dict = field(default_factory=dict)
     new: int = 0
     repeat: int = 0
@@ -65,6 +66,8 @@ class File:
 
 def undo(lines, edit):
     """Match each postimage uniquely. Preserve identities for context and shifted rows."""
+    if not edit.hunks:
+        return None, []
     before = lines.copy()
     changes = []
     for hunk in reversed(edit.hunks):
@@ -183,6 +186,7 @@ def replay(file, events):
                     step.new += size
                 line.hits += 1
                 step.rows[i + 1] = line
+        step.call_id = event.call_id
         file.steps.append(step)
 
 
@@ -218,5 +222,5 @@ def load(root, observations):
         else:
             files[path] = File(path, [], uncertain=True)
             for n, e in events:
-                files[path].steps.append(Step(n, "unknown" if isinstance(e, Edit) else "missing"))
+                files[path].steps.append(Step(n, "unknown" if isinstance(e, Edit) else "missing", e.call_id))
     return files

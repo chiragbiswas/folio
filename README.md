@@ -1,10 +1,61 @@
 # Folio
 
-Folio is a local TUI that maps what coding agents read, how much they reread, and which lines they edit before seeing them.
+Folio maps what coding agents read, how much they reread, and which lines they edit before seeing them. The terminal interface replays Codex traces. The OpenCode plugin helps agents choose what to read next.
 
-![Folio demo showing the repository heatmap, a truncated read, an unseen edit, and the repeats heatmap](demo.gif)
+![Folio switches between session reads and the lines still present in a simulated prompt](demo/heatmap.gif)
 
-## Try it
+[Watch the repository tree and file drill-down](demo.gif)
+
+## Source layout
+
+- [`src/cli.py`](src/cli.py) handles CLI arguments and loads the demo. [`src/tui.py`](src/tui.py) renders the terminal interface.
+- [`src/codex.py`](src/codex.py) imports traces into [observations](src/observations.py). [`src/engine.py`](src/engine.py) reconstructs file versions and calculates metrics.
+- [`src/heatmap.py`](src/heatmap.py) compares session reads with captured prompt evidence.
+- [`src/opencode/unread.mjs`](src/opencode/unread.mjs) checks live session coverage. [`src/opencode/prompts.mjs`](src/opencode/prompts.mjs) captures prompt evidence and [`src/opencode_trace.py`](src/opencode_trace.py) imports sessions.
+
+## OpenCode · `folio_unread`
+
+OpenCode discovers [the plugin](.opencode/plugins/folio.js) when you start it in this repository. To use it in another project, copy `.opencode/plugins/folio.js` and the two files under `src/opencode/` into the same relative paths in that project, then restart OpenCode. Tested with OpenCode 1.19.6 and 2.6.7.
+
+Try asking the agent to read the first six lines of `demo/repo/src/engine/router.py`, then call `folio_unread` on that file. The tool accepts an absolute or project-relative `filePath`, an optional 1-based `offset`, and an optional `limit` in lines. By default it checks the entire file.
+
+```text
+Lines 1-16 of 16 | 6/16 confirmed
+Confirmed: 1-6
+Unread: 7-16
+Suggested read: offset=7 limit=10
+```
+
+The agent can use those arguments with OpenCode's built-in `read` tool. Folio leaves that tool's behavior intact. It requests normal read permission and returns only ranges and counts. It reads local UTF-8 files up to 4 MiB inside the worktree.
+
+- **Confirmed** means the numbered line in a completed `read` result matches the current file. Folio uses session history, so coverage can survive a restart.
+- **Unread** means Folio found no matching full line for this version. It follows unchanged lines through `edit` and `apply_patch` diffs. A full `write` resets coverage.
+- **Uncertain** marks missing, incomplete, or compacted results. A normal cutoff confirms only the rows actually returned.
+
+The tool tracks OpenCode's built-in `read` calls. OpenCode 2 supplies active session history, which can omit older reads after compaction. The replay uses the full session export. Shell output, search snippets, and other sessions are outside this measurement.
+
+To run the plugin tests with Node.js 22+ after OpenCode has installed the plugin SDK in `.opencode/node_modules`:
+
+```sh
+node --test opencode/folio.test.mjs
+```
+
+## Capture a live OpenCode session
+
+Set `FOLIO_PROMPT_DIR` before launching OpenCode in this checkout. Use an absolute path outside the repository. On OpenCode 2, use `--standalone` so the plugin inherits the capture directory from your shell. Ask the agent to read two overlapping ranges of the same file. Exit the session and use the session list to find its ID.
+
+```sh
+export FOLIO_PROMPT_DIR="$(mktemp -d)"
+opencode --standalone
+opencode session list --standalone
+python3 -B folio.py --opencode SESSION_ID .
+```
+
+For OpenCode 1, omit `--standalone`. Select the file, press **m**, then **Tab**. Each read has a snapshot of the earlier read results OpenCode included when preparing that request. The plugin records only call IDs in `$FOLIO_PROMPT_DIR/SESSION_ID.prompts.jsonl`. The CLI reads the session export in memory. Use `--prompts` to point to a snapshot file from another shell.
+
+The hook observes OpenCode's messages after history filtering and before provider conversion. Later plugins or the provider adapter can change the final request. Folio labels this evidence **Captured input**. If OpenCode has already discarded the original text of a result, Folio marks that read as missing. Capture is opt-in and starts with the next read after the plugin loads.
+
+## Codex · terminal replay
 
 Use Python 3.9+ with curses in a terminal at least 78 columns wide and 18 rows tall. Folio uses the Python standard library.
 
@@ -14,7 +65,7 @@ python3 -B folio.py path/to/session.jsonl path/to/repository
 python3 -B folio.py --demo --summary
 ```
 
-The current importer supports Codex JSONL traces. Use the repository snapshot from the end of the session. Folio reads local files, parses tool results, and never runs commands from the trace. The interface shows paths, line numbers and metrics. It omits source text and conversation content.
+Use the repository snapshot from the end of the session. Folio reads local files, parses tool results, and never runs commands from the trace. The interface shows paths, line numbers and metrics. It omits source text and conversation content.
 
 ## Controls
 
@@ -24,8 +75,27 @@ The current importer supports Codex JSONL traces. Use the repository snapshot fr
 | Enter | Toggle a directory or inspect a file |
 | 1 / 2 / 3 | Switch between reads, coverage and repeated bytes |
 | ← → | Fold or expand a directory, or select a call in the file view |
-| Esc | Return to the tree |
+| m | Open the line heatmap for the selected file or call |
+| Tab | Switch between Session and In prompt in the heatmap |
+| ← → / ↑ ↓ | Select a line or move between calls in the heatmap |
+| Esc | Return to the previous view |
 | q | Quit |
+
+## Session and prompt heatmaps
+
+In the demo, select `router.py` in the tree and press `m`. The map opens just before the last read. Press Tab to switch views or ↑ to step back to the previous call.
+
+**Session** colors each line by how many times its current version appeared in earlier tool results. **In prompt** highlights the lines present verbatim in the selected prompt snapshot. Pink marks earlier reads missing from that prompt. Each position represents a line in the final repository snapshot. For long files, a position spans a range and shows its highest read count or whether any line in that range is visible. Selected line details and coverage totals use exact counts.
+
+The [demo snapshots](demo/prompts.jsonl) simulate compaction. Before the sixth call, all 16 lines have been read and only lines 9–16 remain in the prompt. Ordinary Codex traces lack complete prompt evidence. Folio shows **Prompt unavailable** when a snapshot is missing.
+
+To supply captured evidence, run `python3 -B folio.py session.jsonl repo --prompts prompts.jsonl`. Each JSONL record names the upcoming tool call and lists the earlier tool results included in full, using the trace's original call IDs. The last demo record looks like this.
+
+```json
+{"before": "10", "visible": ["8"], "simulated": true}
+```
+
+Use `"visible": []` for a known empty set. Omit the record if the prompt is unknown or contains partial results. The optional `simulated` flag labels demo data. The snapshot file contains only IDs and flags.
 
 ## What the numbers mean
 

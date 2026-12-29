@@ -68,3 +68,12 @@ for path, count, lengths in [
         read(f"head -n {n} {path}", rows[:n])
 call("cat tests/test_cache.py", None)
 (base / "session.jsonl").write_text("\n".join(trace) + "\n")
+
+# The last prompt contains only the most recent read after simulated compaction.
+prompts = [
+    {"before": str(2 * i), "visible": [str(2 * n) for n in range(i) if n != 3],
+     "simulated": True}
+    for i in range(5)
+]
+prompts.append({"before": "10", "visible": ["8"], "simulated": True})
+(base / "prompts.jsonl").write_text("".join(json.dumps(p) + "\n" for p in prompts))

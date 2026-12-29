@@ -2,7 +2,7 @@
 import json
 import re
 import shlex
-from observations import parse_read, patches
+from .observations import parse_read, patches
 from pathlib import Path
 
 
@@ -94,22 +94,26 @@ def import_trace(trace, root):
                         skipped += 1
                     elif "*** Begin Patch" in cmd:
                         if status != "missing" and not re.search(r"(?i)(failed|error|invalid patch)", output):
-                            events.extend(patches(cmd, base, root))
+                            for edit in patches(cmd, base, root):
+                                edit.call_id = key
+                                events.append(edit)
                         else:
                             skipped += 1
                     else:
                         read = parse_read(cmd, base, root, output, status)
                         if read:
+                            read.call_id = key
                             events.append(read)
                         else:
                             skipped += 1
             except (ValueError, TypeError, OSError, AttributeError, OverflowError):
                 skipped += 1
-    for call, base in pending.values():
+    for key, (call, base) in pending.items():
         try:
             cmd, wd = command(call)
             read = parse_read(cmd, base / wd if wd else base, root, "", "missing")
             if read:
+                read.call_id = key
                 events.append(read)
             else:
                 skipped += 1
