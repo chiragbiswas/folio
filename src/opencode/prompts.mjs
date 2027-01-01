@@ -1,5 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises"
 import path from "node:path"
+import { readPage } from "./pages.mjs"
 
 // OpenCode filters the active history before this hook. The provider adapter
 // runs afterwards, so these are harness snapshots, not HTTP request bodies.
@@ -65,15 +66,10 @@ export function promptHooks(directory) {
 // Work on one outgoing prompt at a time. A compacted or missing original
 // cannot justify omitting a line from a later result.
 function shortenPage(text, files) {
-  const rows = text.split("\n")
-  const header = /^Read file (.+), lines (\d+)-(\d+)$/.exec(rows[0])
-  if (!header) return text
-  const [, file, first, last] = header
-  const start = Number(first)
-  const length = Number(last) - start + 1
-  if (length < 1 || length >= rows.length) return text
-  const page = rows.slice(1, length + 1)
-  if (!page.every((row, i) => row.startsWith((start + i) + ": "))) return text
+  const result = readPage(text)
+  if (!result?.complete) return text
+  const { file, start, page, rows } = result
+  const length = page.length
 
   const seen = files.get(file) ?? new Map()
   files.set(file, seen)
@@ -123,15 +119,46 @@ export function deduplicateReads(messages) {
 }
 
 export async function registerPromptHooks(ctx, directory, dedup = false) {
-  if (dedup) {
-    await ctx.session.hook("context", event => {
-      event.messages = deduplicateReads(event.messages)
+  const overrides = new Map()
+  const enabled = id => overrides.get(id) ?? dedup
+  const log = directory && capture(directory)
+  // The TUI runs in a separate process. Only the selected session's setting
+  // crosses the plugin boundary, and it lasts for the lifetime of this server.
+  if (ctx.rpc) {
+    await ctx.rpc.register({
+      id: "folio",
+      methods: {
+        dedup: {
+          input: {
+            type: "object", required: ["sessionID"], additionalProperties: false,
+            properties: {
+              sessionID: { type: "string" },
+              enabled: { type: "boolean" },
+            },
+          },
+          output: { type: "boolean" },
+        },
+      },
+      events: {},
+    }, {
+      async dedup({ sessionID, enabled: value }) {
+        const session = await ctx.session.get({ sessionID })
+        if (session.projectID !== ctx.location.project.id) throw new Error("Session outside project")
+        if (value === dedup) overrides.delete(sessionID)
+        else if (typeof value === "boolean") overrides.set(sessionID, value)
+        return enabled(sessionID)
+      },
     })
-    return
   }
-  if (!directory) return
-  const log = capture(directory)
-  await ctx.session.hook("context", ({ sessionID, messages }) => {
+  if (!ctx.rpc && !dedup && !log) return
+  await ctx.session.hook("context", event => {
+    const { sessionID, messages } = event
+    if (enabled(sessionID)) {
+      log?.forget(sessionID)
+      event.messages = deduplicateReads(messages)
+      return
+    }
+    if (!log) return
     const visible = []
     for (const message of messages) {
       for (const part of message.content) {
@@ -145,5 +172,9 @@ export async function registerPromptHooks(ctx, directory, dedup = false) {
     }
     return log.remember(sessionID, visible)
   })
-  await ctx.tool.hook("execute.before", ({ sessionID, id, tool }) => log.save({ sessionID, callID: id, tool }))
+  if (log) {
+    await ctx.tool.hook("execute.before", ({ sessionID, id, tool }) => {
+      if (!enabled(sessionID)) return log.save({ sessionID, callID: id, tool })
+    })
+  }
 }

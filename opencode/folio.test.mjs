@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import Folio from "../.opencode/plugins/folio.js"
 import { deduplicateReads, promptHooks, registerPromptHooks } from "../src/opencode/prompts.mjs"
+import { heatmap, sessionReads } from "../src/opencode/live.mjs"
 
 const filePath = "sample.txt"
 const rows = Array.from({ length: 16 }, (_, i) => "line " + (i + 1))
@@ -12,6 +13,53 @@ const rows = Array.from({ length: 16 }, (_, i) => "line " + (i + 1))
 function resultMessage(name, value) {
   return { role: "tool", content: [{ type: "tool-result", name, result: { type: "text", value } }] }
 }
+
+test("the live heatmap uses actual rows, ignores outside paths and resets repeats after writes", () => {
+  const call = (name, text, path = "a") => ({
+    type: "tool", name, state: { status: "completed", input: { path }, content: [{ type: "text", text }] },
+  })
+  const content = [
+    call("read", "Read file a, lines 1-2\n1: secret\n2: two"),
+    call("read", "Read file a, lines 2-5\n2: two\n3: three"),
+    call("read", "Read file ../other, lines 1-1\n1: private", "../other"),
+  ]
+  const view = () => sessionReads([{ type: "assistant", content }], "/repo")
+  const { files, missing } = view()
+  assert.equal(missing, 1)
+  assert.equal(files.length, 1)
+  assert.equal(files[0].reads[1].cut, true)
+  assert.deepEqual(heatmap(files[0].rows, 3), [1, 2, 1])
+  assert.deepEqual(heatmap(files[0].rows, 1), [2])
+  assert.doesNotMatch(JSON.stringify(files), /secret|private/)
+  content.push(call("write", ""), content[0])
+  assert.deepEqual(heatmap(view().files[0].rows, 3), [1, 1, 1])
+})
+
+test("the TUI dedup switch changes future requests only for its own session", async () => {
+  let toggle, hook
+  await registerPromptHooks({
+    location: { project: { id: "project" } },
+    rpc: { register: (_, handlers) => { toggle = handlers.dedup } },
+    session: {
+      get: async ({ sessionID }) => ({ projectID: sessionID === "ses_other" ? "outside" : "project" }),
+      hook: (_, fn) => { hook = fn },
+    },
+  })
+  const messages = [resultMessage("read", "Read file a, lines 1-1\n1: one")]
+  messages.push(messages[0])
+  const request = sessionID => {
+    const event = { sessionID, messages }
+    hook(event)
+    return event.messages[1].content[0].result.value
+  }
+  assert.equal(await toggle({ sessionID: "ses_a" }), false)
+  await toggle({ sessionID: "ses_a", enabled: true })
+  assert.match(request("ses_a"), /see earlier read/)
+  assert.match(request("ses_b"), /1: one/)
+  await assert.rejects(toggle({ sessionID: "ses_other", enabled: true }))
+  await toggle({ sessionID: "ses_a", enabled: false })
+  assert.match(request("ses_a"), /1: one/)
+})
 
 test("prompt deduplication is opt-in and preserves original results", async () => {
   const first = resultMessage("read", "Read file a, lines 1-2\n1: one\n2: two")

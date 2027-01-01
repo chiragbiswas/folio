@@ -1,25 +1,31 @@
 # Folio
 
-Folio maps what coding agents read, how much they reread, and which lines they edit before seeing them. The terminal interface replays Codex traces. The OpenCode plugin helps agents choose what to read next.
+Folio maps what coding agents read, how much they reread, and which lines they edit before seeing them. In OpenCode, use `/folio` to inspect reads and control deduplication during a session. The standalone terminal viewer replays Codex and OpenCode traces.
 
-![Codex rereads prompts.mjs while adding opt-in deduplication to Folio](demo/folio-live-session.gif)
+![OpenCode sidebar and /folio panel during a prompt history edit](demo/folio-opencode-task.gif)
 
-This replay follows a Codex session that added OpenCode deduplication to Folio. Pink marks lines returned more than once. Amber marks the lines changed by the patch.
-
-[Watch the session and prompt heatmaps side by side in the simulated demo](demo/heatmap.gif)
-
-[Watch the repository tree and file drill-down](demo.gif)
+In this session, Codex used OpenCode through a local bridge to remove copy-count captions from Folio. The pink band marks lines 35–52 of `src/history.py`, which the agent reread before editing. Open `/folio` to see the two returned ranges.
 
 ## Source layout
 
 - [`src/cli.py`](src/cli.py) handles CLI arguments and loads the demo. [`src/tui.py`](src/tui.py) renders the terminal interface.
 - [`src/codex.py`](src/codex.py) imports traces into [observations](src/observations.py). [`src/engine.py`](src/engine.py) reconstructs file versions and calculates metrics.
 - [`src/heatmap.py`](src/heatmap.py) compares session reads with captured prompt evidence. [`src/history.py`](src/history.py) shows how those reads persist across requests.
+- [`.opencode/plugins/folio/tui.tsx`](.opencode/plugins/folio/tui.tsx) renders the OpenCode sidebar and `/folio` panel. [`src/opencode/live.mjs`](src/opencode/live.mjs) builds the heatmap from session reads.
 - [`src/opencode/unread.mjs`](src/opencode/unread.mjs) checks live session coverage. [`src/opencode/prompts.mjs`](src/opencode/prompts.mjs) captures prompt evidence and [`src/opencode_trace.py`](src/opencode_trace.py) imports sessions.
+
+## OpenCode · Live session
+
+Start `opencode --standalone` in this repository with OpenCode 2.6.7. The sidebar shows the most recently read file. Open **`/folio`** in a session to inspect the heatmap and returned ranges.
+
+- **↑ ↓** switch files. **PgUp/PgDn** scroll through the selected file's reads. **Esc** closes the panel.
+- **d** toggles deduplication for the next request in this session. The override lasts until the server restarts. Other sessions use their own settings.
+
+The [TUI plugin](.opencode/plugins/folio/tui.tsx) reads completed tool results from OpenCode's session view. Teal marks returned lines, pink marks repeated identical lines, and dots mark gaps. Each block represents a range when the file is wider than the panel. The strip ends at the highest returned line. Partial results contribute only the numbered rows that arrived. Edits reset repeat detection for the affected file.
 
 ## OpenCode · `folio_unread`
 
-OpenCode discovers [the plugin](.opencode/plugins/folio.js) when you start it in this repository. To use it in another project, copy `.opencode/plugins/folio.js` and the two files under `src/opencode/` into the same relative paths in that project, then restart OpenCode. Tested with OpenCode 1.19.6 and 2.6.7.
+OpenCode discovers [the plugin](.opencode/plugins/folio.js) when you start it in this repository. To use it in another project, copy `.opencode/plugins/folio.js` and `src/opencode/` into the same relative paths in that project, then restart OpenCode. For the live panel on OpenCode 2, also copy `.opencode/plugins/folio/tui.tsx`. The read tool supports OpenCode 1.19.6 and 2.6.7.
 
 Try asking the agent to read the first six lines of `demo/repo/src/engine/router.py`, then call `folio_unread` on that file. The tool accepts an absolute or project-relative `filePath`, an optional 1-based `offset`, and an optional `limit` in lines. By default it checks the entire file.
 
@@ -46,11 +52,11 @@ node --test opencode/folio.test.mjs
 
 ## Optional prompt deduplication
 
-On OpenCode 2, launch a session in this repository with `FOLIO_DEDUP=1 opencode --standalone`. The option applies to that process. Start OpenCode normally for full read results in the prompt.
+On OpenCode 2, press **d** in `/folio` to enable deduplication for one session. To enable it by default for the process, launch `FOLIO_DEDUP=1 opencode --standalone` in this repository.
 
 If two reads of the same file overlap, Folio replaces repeated, identical numbered lines in the later result with a reference such as `4-6: see earlier read`. It checks each outgoing prompt independently, so a read can supply the full text again after the earlier result drops out. Edits, writes and shell calls reset the comparison. OpenCode keeps the original results in its session history.
 
-Deduplication takes precedence over `FOLIO_PROMPT_DIR` and skips prompt capture for that run.
+Deduplication takes precedence over `FOLIO_PROMPT_DIR`. Folio skips prompt capture while deduplication is enabled for the session.
 
 ## Capture a live OpenCode session
 
@@ -95,8 +101,6 @@ Use the repository snapshot from the end of the session. Folio reads local files
 | q | Quit |
 
 ## Prompt history
-
-![Lines 4–6 appear twice in requests 3–8 of an OpenCode run with a local scripted provider](demo/prompt-history.gif)
 
 Press **p** on a file to see how long copies of each line stayed in the model input. Move left and right between requests and up and down between lines. Pink cells show multiple copies of the same line version. The selected line shows the contributing reads and the consecutive span of requests with duplicates.
 
