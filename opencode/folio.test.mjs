@@ -4,10 +4,43 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import Folio from "../.opencode/plugins/folio.js"
-import { promptHooks } from "../src/opencode/prompts.mjs"
+import { deduplicateReads, promptHooks, registerPromptHooks } from "../src/opencode/prompts.mjs"
 
 const filePath = "sample.txt"
 const rows = Array.from({ length: 16 }, (_, i) => "line " + (i + 1))
+
+function resultMessage(name, value) {
+  return { role: "tool", content: [{ type: "tool-result", name, result: { type: "text", value } }] }
+}
+
+test("prompt deduplication is opt-in and preserves original results", async () => {
+  const first = resultMessage("read", "Read file a, lines 1-2\n1: one\n2: two")
+  const second = resultMessage("read", "Read file a, lines 2-3\n2: two\n3: three")
+  let hook
+  const ctx = { session: { hook: (name, fn) => { hook = fn } } }
+  await registerPromptHooks(ctx)
+  assert.equal(hook, undefined)
+  await registerPromptHooks(ctx, undefined, true)
+  const event = { messages: [first, second] }
+  hook(event)
+  assert.deepEqual(event.messages[0], first)
+  assert.equal(event.messages[1].content[0].result.value,
+    "Read file a, lines 2-3\n2: see earlier read\n3: three")
+  assert.match(second.content[0].result.value, /2: two/)
+  assert.deepEqual(deduplicateReads([second]), [second])
+})
+
+test("deduplication respects file identity, edits, and incomplete output", () => {
+  const first = resultMessage("read", "Read file a, lines 1-2\n1: one\n2: two")
+  const changed = resultMessage("read", "Read file a, lines 1-2\n1: new\n2: two")
+  const other = resultMessage("read", "Read file b, lines 1-2\n1: one\n2: two")
+  const partial = resultMessage("read", "Read file a, lines 1-2\n1: one")
+  const history = [first, other, partial, changed, resultMessage("edit", "edited"), first]
+  const filtered = deduplicateReads(history)
+  assert.deepEqual(filtered.slice(0, 3), history.slice(0, 3))
+  assert.match(filtered[3].content[0].result.value, /1: new\n2: see earlier read/)
+  assert.deepEqual(filtered[5], first)
+})
 
 test("OpenCode 2 registers folio_unread and checks the current tool content", async t => {
   const { file, ctx } = await fixture(t)
@@ -91,7 +124,10 @@ test("prompt capture stores only IDs and excludes compacted results", async t =>
   await hooks["tool.execute.before"]({ sessionID: "ses_other", callID: "call_3", tool: "read" })
   await hooks["tool.execute.before"]({ sessionID, callID: "call_4", tool: "read" })
   const data = await readFile(path.join(directory, "ses_test.prompts.jsonl"), "utf8")
-  assert.deepEqual(JSON.parse(data), { before: "call_4", visible: ["call_2"] })
+  assert.deepEqual(data.trim().split("\n").map(JSON.parse), [
+    { request: true, visible: ["call_2"] },
+    { before: "call_4", visible: ["call_2"] },
+  ])
 })
 
 async function fixture(t, lines = rows) {

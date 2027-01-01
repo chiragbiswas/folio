@@ -4,3 +4,10 @@
 {"before": "6", "visible": ["0", "2", "4"], "simulated": true}
 {"before": "8", "visible": ["0", "2", "4"], "simulated": true}
 {"before": "10", "visible": ["8"], "simulated": true}
+{"request": true, "visible": [], "simulated": true}
+{"request": true, "visible": ["0"], "simulated": true}
+{"request": true, "visible": ["0", "2"], "simulated": true}
+{"request": true, "visible": ["0", "2", "4"], "simulated": true}
+{"request": true, "visible": ["0", "2", "4"], "simulated": true}
+{"request": true, "visible": ["8"], "simulated": true}
+{"request": true, "visible": ["8", "10"], "simulated": true}

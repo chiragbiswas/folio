@@ -9,6 +9,7 @@ sys.path.insert(0, str(base.parent))
 from src.tui import App
 from src.engine import load
 from src.heatmap import coverage, load_prompts
+from src.history import duplicate_span
 from src.codex import import_trace, result
 from src.observations import Edit, Read
 
@@ -46,6 +47,20 @@ app.prompts = {}
 assert "Prompt unavailable" in "".join(c[0] for c in app.render(84, 22).cells[3])
 app.key("esc")
 assert not app.show_map
+assert len(prompts.requests) == 7
+assert duplicate_span([0, 1, 2, 3, 3, 0, 1], 3) == (3, 5)
+assert duplicate_span([0, 1, 2, 3, 3, 0, 1], 5) is None
+app = App(files, skipped, prompts)
+app.cursor = next(i for i, (name, _) in enumerate(app.tree()) if name == router.path)
+for key in ("p", "down", "down", "down", "left", "left"):
+    app.key(key)
+screen = app.render(84, 24)
+assert "Duplicate in #3–5" in "".join(c[0] for c in screen.cells[3])
+assert "From reads #001 + #002 + #003" in "".join(c[0] for c in screen.cells[-2])
+app.key("right")
+assert "No copies" in "".join(c[0] for c in app.render(84, 24).cells[3])
+app.key("esc")
+assert not app.show_history
 
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp)

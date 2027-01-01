@@ -3,6 +3,7 @@ import curses
 import re
 
 from .heatmap import draw_map
+from .history import draw_history
 
 INK = "ink"
 DIM = "dim"
@@ -59,7 +60,10 @@ class App:
     def __init__(self, files, skipped=0, prompts=None):
         self.files = files
         self.skipped = skipped
-        self.prompts = prompts or {}
+        self.prompts = prompts if prompts is not None else {}
+        self.requests = getattr(prompts, "requests", [])
+        self.show_history = False
+        self.request = 0
         self.show_map = self.in_prompt = False
         self.open = set()
         self.children = {"": set()}
@@ -100,6 +104,26 @@ class App:
     def key(self, key):
         if key == "q":
             return False
+        if self.show_history:
+            if key in ("esc", "backspace", "p", "enter"):
+                self.show_history = False
+            elif key in ("left", "right", "home", "end"):
+                delta = {"left": -1, "right": 1, "home": -len(self.requests), "end": len(self.requests)}[key]
+                self.request = max(0, min(len(self.requests) - 1, self.request + delta))
+            elif key in ("up", "down", "pgup", "pgdn"):
+                delta = {"up": -1, "down": 1, "pgup": -self.page, "pgdn": self.page}[key]
+                self.line = max(0, min(len(self.file.lines) - 1, self.line + delta))
+            return True
+        if key == "p":
+            if not self.file:
+                rows = list(self.tree())
+                if not rows or rows[self.cursor][0] not in self.files:
+                    return True
+                self.file = self.files[rows[self.cursor][0]]
+                self.line = self.step = 0
+            self.show_history = True
+            self.request = max(0, len(self.requests) - 1)
+            return True
         if self.show_map:
             if key in ("esc", "backspace", "m", "enter"):
                 self.show_map = False
@@ -166,6 +190,11 @@ class App:
         if w < 78 or h < 18:
             s.put(0, 0, "Folio needs 78 × 18 cells. Press q to quit.")
             return s
+        if self.show_history:
+            path = "/".join(map(safe, self.file.path.split("/")))
+            self.page = h - 8
+            draw_history(s, self.file, self.requests, self.request, self.line, path)
+            return s
         if self.show_map:
             path = "/".join(map(safe, self.file.path.split("/")))
             draw_map(s, self.file, self.step, self.line, self.in_prompt, self.prompts, path)
@@ -191,7 +220,8 @@ class App:
         else:
             self.repository(s)
         s.band(h - 1, PANEL)
-        hints = "↑↓ Line   ←→ Call   m Session / prompt   Esc Tree" if self.file else "↑↓ Move   ←→ Fold   Enter Open   1–3 Heatmap   m Session / prompt"
+        hints = ("↑↓ Line  ←→ Call  m Heatmap  p History  Esc Tree" if self.file else
+                 "↑↓ Move  ←→ Fold  Enter Open  1–3 Heatmap  m Map  p History")
         s.put(h - 1, 2, hints, WHITE)
         s.put(h - 1, w - 10, "q Quit", DIM)
         return s

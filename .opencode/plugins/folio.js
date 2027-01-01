@@ -1,5 +1,5 @@
 import { unread } from "../../src/opencode/unread.mjs"
-import { promptHooks, registerPromptCapture } from "../../src/opencode/prompts.mjs"
+import { promptHooks, registerPromptHooks } from "../../src/opencode/prompts.mjs"
 
 const description = "Find gaps in this session's OpenCode read results for a file. Use before rereading to select a smaller range. Returns line numbers and suggested read offsets, without file contents."
 const fileDescription = "Absolute path or path relative to the current project directory"
@@ -9,7 +9,7 @@ const limitDescription = "Maximum number of lines to check. Defaults to the rest
 export default {
   id: "folio",
   async setup(ctx) {
-    await registerPromptCapture(ctx, process.env.FOLIO_PROMPT_DIR)
+    await registerPromptHooks(ctx, process.env.FOLIO_PROMPT_DIR, process.env.FOLIO_DEDUP === "1")
     await ctx.tool.transform(editor => editor.add({
       name: "folio_unread",
       description,

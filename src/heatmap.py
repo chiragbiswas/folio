@@ -10,10 +10,17 @@ class Prompt:
     simulated: bool = False
 
 
+class PromptLog(dict):
+    """Call-indexed snapshots and the independent chronological request stream."""
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+
+
 def load_prompts(path, events, *, allow_filtered=False):
     """Snapshots list complete, verbatim results by call ID, never prompt text."""
     order = {event.call_id: i for i, event in enumerate(events) if event.call_id}
-    prompts = {}
+    prompts = PromptLog()
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             if not line.strip():
@@ -24,9 +31,15 @@ def load_prompts(path, events, *, allow_filtered=False):
             before = row.get("before")
             visible = row.get("visible")
             simulated = row.get("simulated", False)
-            if (not isinstance(before, str) or before in prompts
-                    or not isinstance(visible, list) or not isinstance(simulated, bool)
+            if (not isinstance(visible, list) or not isinstance(simulated, bool)
                     or any(not isinstance(key, str) for key in visible)):
+                raise ValueError("Invalid prompt snapshot")
+            if row.get("request") is True:
+                if "before" in row or (not allow_filtered and any(key not in order for key in visible)):
+                    raise ValueError("Invalid request snapshot")
+                prompts.requests.append(Prompt(frozenset(visible), simulated))
+                continue
+            if not isinstance(before, str) or before in prompts:
                 raise ValueError("Invalid prompt snapshot")
             if allow_filtered:
                 # OpenCode can attempt a failed read or read outside this repository.
@@ -155,4 +168,4 @@ def draw_map(s, file, index, focus, in_prompt, prompts, path):
                   "sea" if included else "dim")
     if not prior:
         s.put(13, 2, "No earlier calls for this file", "dim")
-    s.put(h - 1, 2, "←→ line   ↑↓ call   tab switch   esc back   q quit", "dim")
+    s.put(h - 1, 2, "←→ line   ↑↓ call   tab switch   p history   esc back   q quit", "dim")

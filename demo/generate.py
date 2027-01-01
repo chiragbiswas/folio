@@ -76,4 +76,8 @@ prompts = [
     for i in range(5)
 ]
 prompts.append({"before": "10", "visible": ["8"], "simulated": True})
+# Each request is recorded once, including those that do not issue a read.
+requests = [{"request": True, "visible": p["visible"], "simulated": True} for p in prompts]
+requests.append({"request": True, "visible": ["8", "10"], "simulated": True})
+prompts.extend(requests)
 (base / "prompts.jsonl").write_text("".join(json.dumps(p) + "\n" for p in prompts))

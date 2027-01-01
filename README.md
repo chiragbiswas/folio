@@ -2,7 +2,11 @@
 
 Folio maps what coding agents read, how much they reread, and which lines they edit before seeing them. The terminal interface replays Codex traces. The OpenCode plugin helps agents choose what to read next.
 
-![Folio switches between session reads and the lines still present in a simulated prompt](demo/heatmap.gif)
+![Codex rereads prompts.mjs while adding opt-in deduplication to Folio](demo/folio-live-session.gif)
+
+This replay follows a Codex session that added OpenCode deduplication to Folio. Pink marks lines returned more than once. Amber marks the lines changed by the patch.
+
+[Watch the session and prompt heatmaps side by side in the simulated demo](demo/heatmap.gif)
 
 [Watch the repository tree and file drill-down](demo.gif)
 
@@ -10,7 +14,7 @@ Folio maps what coding agents read, how much they reread, and which lines they e
 
 - [`src/cli.py`](src/cli.py) handles CLI arguments and loads the demo. [`src/tui.py`](src/tui.py) renders the terminal interface.
 - [`src/codex.py`](src/codex.py) imports traces into [observations](src/observations.py). [`src/engine.py`](src/engine.py) reconstructs file versions and calculates metrics.
-- [`src/heatmap.py`](src/heatmap.py) compares session reads with captured prompt evidence.
+- [`src/heatmap.py`](src/heatmap.py) compares session reads with captured prompt evidence. [`src/history.py`](src/history.py) shows how those reads persist across requests.
 - [`src/opencode/unread.mjs`](src/opencode/unread.mjs) checks live session coverage. [`src/opencode/prompts.mjs`](src/opencode/prompts.mjs) captures prompt evidence and [`src/opencode_trace.py`](src/opencode_trace.py) imports sessions.
 
 ## OpenCode · `folio_unread`
@@ -40,6 +44,14 @@ To run the plugin tests with Node.js 22+ after OpenCode has installed the plugin
 node --test opencode/folio.test.mjs
 ```
 
+## Optional prompt deduplication
+
+On OpenCode 2, launch a session in this repository with `FOLIO_DEDUP=1 opencode --standalone`. The option applies to that process. Start OpenCode normally for full read results in the prompt.
+
+If two reads of the same file overlap, Folio replaces repeated, identical numbered lines in the later result with a reference such as `4-6: see earlier read`. It checks each outgoing prompt independently, so a read can supply the full text again after the earlier result drops out. Edits, writes and shell calls reset the comparison. OpenCode keeps the original results in its session history.
+
+Deduplication takes precedence over `FOLIO_PROMPT_DIR` and skips prompt capture for that run.
+
 ## Capture a live OpenCode session
 
 Set `FOLIO_PROMPT_DIR` before launching OpenCode in this checkout. Use an absolute path outside the repository. On OpenCode 2, use `--standalone` so the plugin inherits the capture directory from your shell. Ask the agent to read two overlapping ranges of the same file. Exit the session and use the session list to find its ID.
@@ -53,7 +65,7 @@ python3 -B folio.py --opencode SESSION_ID .
 
 For OpenCode 1, omit `--standalone`. Select the file, press **m**, then **Tab**. Each read has a snapshot of the earlier read results OpenCode included when preparing that request. The plugin records only call IDs in `$FOLIO_PROMPT_DIR/SESSION_ID.prompts.jsonl`. The CLI reads the session export in memory. Use `--prompts` to point to a snapshot file from another shell.
 
-The hook observes OpenCode's messages after history filtering and before provider conversion. Later plugins or the provider adapter can change the final request. Folio labels this evidence **Captured input**. If OpenCode has already discarded the original text of a result, Folio marks that read as missing. Capture is opt-in and starts with the next read after the plugin loads.
+The hook observes OpenCode's messages after history filtering and before provider conversion. Later plugins or the provider adapter can change the final request. Folio labels this evidence **Captured input**. If OpenCode has already discarded the original text of a result, Folio marks that read as missing. Capture is opt-in and starts with the next primary request after the plugin loads.
 
 ## Codex · terminal replay
 
@@ -76,10 +88,21 @@ Use the repository snapshot from the end of the session. Folio reads local files
 | 1 / 2 / 3 | Switch between reads, coverage and repeated bytes |
 | ← → | Fold or expand a directory, or select a call in the file view |
 | m | Open the line heatmap for the selected file or call |
+| p | Open prompt history for the selected file |
 | Tab | Switch between Session and In prompt in the heatmap |
 | ← → / ↑ ↓ | Select a line or move between calls in the heatmap |
 | Esc | Return to the previous view |
 | q | Quit |
+
+## Prompt history
+
+![Lines 4–6 appear twice in requests 3–8 of an OpenCode run with a local scripted provider](demo/prompt-history.gif)
+
+Press **p** on a file to see how long copies of each line stayed in the model input. Move left and right between requests and up and down between lines. Pink cells show multiple copies of the same line version. The selected line shows the contributing reads and the consecutive span of requests with duplicates.
+
+With `FOLIO_PROMPT_DIR` set, the plugin saves one `{"request":true,"visible":[...]}` record per primary agent request, including requests that lead to other tools or a final answer. The existing `before` records still link reads to their prompt. Older captures with only `before` records support the original heatmap. Start a fresh capture for the full timeline.
+
+The counts cover confirmed lines from the built-in `read` tool. The hook observes OpenCode's prepared messages before provider conversion. A duplicate that persists through the last column was still present at the end of the capture. The counts describe prompt occupancy, independent of token billing.
 
 ## Session and prompt heatmaps
 
