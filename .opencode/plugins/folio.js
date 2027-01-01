@@ -1,5 +1,6 @@
 import { unread } from "../../src/opencode/unread.mjs"
 import { promptHooks, registerPromptHooks } from "../../src/opencode/prompts.mjs"
+import { registerTeam } from "../../src/opencode/stream.mjs"
 
 const description = "Find gaps in this session's OpenCode read results for a file. Use before rereading to select a smaller range. Returns line numbers and suggested read offsets, without file contents."
 const fileDescription = "Absolute path or path relative to the current project directory"
@@ -10,6 +11,7 @@ export default {
   id: "folio",
   async setup(ctx) {
     await registerPromptHooks(ctx, process.env.FOLIO_PROMPT_DIR, process.env.FOLIO_DEDUP === "1")
+    const closeTeam = await registerTeam(ctx, process.env.FOLIO_REDIS_SOCKET, process.env.FOLIO_AGENT_NAME)
     await ctx.tool.transform(editor => editor.add({
       name: "folio_unread",
       description,
@@ -43,6 +45,7 @@ export default {
         return { content }
       },
     }))
+    return closeTeam
   },
 
   // OpenCode 1.x loads server() and supplies its own SDK in .opencode.

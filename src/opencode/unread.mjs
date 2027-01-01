@@ -45,7 +45,7 @@ function recordRead(state, seen, lineCount) {
 
 // Translate surviving line numbers using a unified diff. Removed rows lose
 // their evidence, even when identical text is later inserted at that position.
-function afterPatch(seen, patch) {
+export function afterPatch(seen, patch, changed) {
   if (typeof patch !== "string" || !seen.size) return new Map()
   const mapped = new Map()
   const hunks = []
@@ -67,7 +67,10 @@ function afterPatch(seen, patch) {
       hunks.push({ start: old, end: oldEnd, delta: newEnd - oldEnd })
     } else if (hunks.length && row[0] !== "\\" && row !== "") {
       if (row[0] === "-") old++
-      else if (row[0] === "+") current++
+      else if (row[0] === "+") {
+        if (changed !== undefined) mapped.set(current, changed)
+        current++
+      }
       else if (row[0] === " ") {
         if (seen.has(old)) mapped.set(current, seen.get(old))
         old++

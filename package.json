@@ -1,0 +1,7 @@
+{
+  "name": "folio",
+  "private": true,
+  "dependencies": {
+    "@redis/client": "5.9.0"
+  }
+}

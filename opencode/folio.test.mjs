@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import Folio from "../.opencode/plugins/folio.js"
 import { deduplicateReads, promptHooks, registerPromptHooks } from "../src/opencode/prompts.mjs"
-import { heatmap, sessionReads } from "../src/opencode/live.mjs"
+import { heatmap, sessionReads, promptRanges } from "../src/opencode/live.mjs"
 
 const filePath = "sample.txt"
 const rows = Array.from({ length: 16 }, (_, i) => "line " + (i + 1))
@@ -33,6 +33,49 @@ test("the live heatmap uses actual rows, ignores outside paths and resets repeat
   assert.doesNotMatch(JSON.stringify(files), /secret|private/)
   content.push(call("write", ""), content[0])
   assert.deepEqual(heatmap(view().files[0].rows, 3), [1, 1, 1])
+})
+
+test("prompt evidence follows the outgoing tool blocks and survives line shifts", async () => {
+  let handlers, hook
+  await registerPromptHooks({
+    location: { project: { id: "repo" } },
+    rpc: { register: (_, methods) => { handlers = methods } },
+    session: {
+      get: async () => ({ projectID: "repo" }),
+      hook: (_, fn) => { hook = fn },
+    },
+  }, undefined, true)
+  const sessionID = "ses_a"
+  const read = (id, text) => {
+    const message = resultMessage("read", text)
+    message.content[0].id = id
+    return message
+  }
+  const a = read("a", "Read file sample.txt, lines 1-2\n1: private\n2: two")
+  const b = read("b", "Read file sample.txt, lines 2-3\n2: two\n3: three")
+  const event = { sessionID, messages: [a, b] }
+  hook(event)
+  const snapshot = await handlers.prompt({ sessionID })
+  assert.deepEqual(snapshot.reads, [["a", [[1, 2]]], ["b", [[3, 3]]]])
+  assert.doesNotMatch(JSON.stringify(snapshot), /private|sample.txt/)
+  assert.equal((await handlers.prompt({ sessionID: "ses_b" })).available, false)
+  const content = [a, b].map(({ content: [part] }) => ({
+    id: part.id, name: "read", type: "tool",
+    state: { status: "completed", input: { path: filePath }, content: [{type: "text", text: part.result.value}] },
+  }))
+  const view = data => sessionReads([{ type: "assistant", content }], "/repo", data).files[0]
+  assert.deepEqual(promptRanges(view(snapshot)), [{start: 1, end: 3, status: 2}])
+  hook({ sessionID, messages: [b] })
+  const compacted = await handlers.prompt({ sessionID })
+  assert.deepEqual(heatmap(view(compacted).prompt, 3), [1, 2, 2])
+  content.push({
+    name: "edit", type: "tool",
+    state: { status: "completed", input: { path: filePath }, metadata: {
+      files: [{file: filePath, status: "modified", patch: "@@ -2,1 +2,2 @@\n-two\n+new\n+inserted"}],
+    } },
+  })
+  assert.deepEqual(heatmap(view(compacted).prompt, 4), [1, 3, 3, 2])
+  assert.deepEqual(heatmap(view().prompt, 4), [0, 3, 3, 0])
 })
 
 test("the TUI dedup switch changes future requests only for its own session", async () => {

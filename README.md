@@ -6,9 +6,9 @@ Folio asks how much of an agent’s reading budget goes toward code it has alrea
 
 The `/folio` panel shows where reads overlap. The `folio_unread` tool helps agents find gaps in their coverage. An optional setting replaces repeated, unchanged lines in the next prompt with a reference to the earlier read.
 
-![Folio’s sidebar and session heatmap during an OpenCode coding task](demo/folio-opencode-task.gif)
+![Folio’s Redis Streams team heatmap during an OpenCode coding task](demo/folio-redis-team.gif)
 
-In this session, Codex read all 79 lines of `src/history.py`, then revisited lines 35–52 before editing them. The pink band marks that overlap. With prompt capture enabled, Folio can also show whether the earlier result was still available when the agent chose to reread it.
+Two OpenCode sessions investigate and fix a Codex importer bug while Folio tracks their reads. The pink band shows their shared line ranges. Codex drove both sessions through a local bridge.
 
 ## Run locally
 
@@ -18,11 +18,41 @@ Start OpenCode 2.6.7 from the repository root.
 opencode --standalone
 ```
 
-The sidebar shows the most recently read file. Open **`/folio`** in a session. Use **↑ ↓** to switch files, **PgUp/PgDn** to page through reads, and **Esc** to close the panel.
+The sidebar shows the most recently read file. Open **`/folio`** in a session. Use **Tab** to switch between Session reads and Prompt, **↑ ↓** to switch files, **PgUp/PgDn** to page through ranges, and **Esc** to close the panel.
 
-Teal marks returned lines, pink marks repeated lines, and dots mark gaps. The strip ends at the highest returned line. When the file exceeds the display width, each block represents a range. The list below the strip shows the exact ranges in chronological order.
+**Session reads** shows returned lines in teal and repeated lines in pink. The list below the strip shows the exact ranges in chronological order.
+
+**Prompt** shows which lines appeared in the latest request prepared by OpenCode, after Folio's deduplication and before provider conversion. Teal marks lines in the request. Pink marks earlier reads that are absent. Amber marks new or replaced lines identified by an edit. Dots mark unknown ranges. The list below the strip shows each range and its status.
+
+The server keeps only call IDs and ranges for the latest request in each of the 32 most recently active sessions. This view works with deduplication enabled and requires no capture directory. If the server has restarted or lacks a snapshot, Folio reports that prompt evidence is unavailable. For a timeline of requests, enable [prompt history capture](#capture-prompt-history).
 
 To install Folio in another project, copy [the server plugin](.opencode/plugins/folio.js), [the TUI plugin](.opencode/plugins/folio/tui.tsx), and [`src/opencode/`](src/opencode/) into the same relative paths. Restart OpenCode. For OpenCode 1.19.6, use the server plugin and `src/opencode/` for the read tool and prompt capture.
+
+## Live team heatmap
+
+OpenCode 2 sessions in the same checkout can share a Redis stream. Install the Node client with `npm ci --ignore-scripts` and start a local Redis server in one terminal.
+
+```sh
+room="$(mktemp -d /tmp/folio.XXXXXXXX)"
+echo "$room/redis.sock"
+redis-server --port 0 --unixsocket "$room/redis.sock" --unixsocketperm 600 \
+  --dir "$room" --save "" --appendonly no
+```
+
+In two other terminals, use the printed socket path. Launch both sessions from the same repository root, giving each a distinct label.
+
+```sh
+export FOLIO_REDIS_SOCKET=/tmp/folio.XXXXXXXX/redis.sock
+FOLIO_AGENT_NAME=Parser opencode --standalone
+# In the second terminal, with the same socket exported
+FOLIO_AGENT_NAME=Reviewer opencode --standalone
+```
+
+Open **`/folio`** and press **a** to switch between the session and team views. Use **↑ ↓** for files and **PgUp/PgDn** for agents. Each row represents one session. The combined strip highlights shared lines in pink, and the list below it gives exact overlaps. A second read within one session does not count as a shared read.
+
+Folio publishes completed read ranges and edit locations with session and call IDs, agent labels, and repository-relative paths. The stream contains no source text, diffs or conversation. A successful edit or write resets the affected file's team coverage. Amber marks changed ranges when a patch identifies them. The display tracks reported tool activity, so changes outside these tools can leave coverage stale.
+
+Each checkout has its own stream of up to 2,048 events. Reopening the panel replays retained events. The panel resumes from the last Redis ID after a disconnect and rebuilds from retained events if that ID has expired. The example server keeps data in memory until it stops. Run `node --test opencode/team.test.mjs` with the socket exported to exercise Redis replay and project isolation.
 
 ## Find unread lines
 
@@ -121,6 +151,7 @@ The [synthetic trace](demo/session.jsonl) contains 918 confirmed source bytes, o
 
 - [OpenCode server](.opencode/plugins/folio.js) and [TUI](.opencode/plugins/folio/tui.tsx) register the tools, sidebar and panel.
 - [`src/opencode/`](src/opencode/) handles live reads, prompt capture and deduplication.
+- [`stream.mjs`](src/opencode/stream.mjs) publishes and replays Redis events. [`team.mjs`](src/opencode/team.mjs) merges ranges by session and computes exact overlaps.
 - [Codex](src/codex.py) and [OpenCode](src/opencode_trace.py) importers translate sessions into [observations](src/observations.py).
 - [`src/engine.py`](src/engine.py) reconstructs file versions and computes metrics.
 - [`src/cli.py`](src/cli.py) loads sessions for the [terminal viewer](src/tui.py), [heatmap](src/heatmap.py) and [prompt history](src/history.py).

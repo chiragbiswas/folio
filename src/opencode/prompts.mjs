@@ -118,16 +118,66 @@ export function deduplicateReads(messages) {
   })
 }
 
+// Compare the final tool blocks with their originals. A deduplication marker
+// can look like a numbered source row, so only verbatim rows qualify.
+function textBlocks(result) {
+  if (result?.type === "text") return [result.value]
+  if (result?.type === "content" && Array.isArray(result.value)) return result.value.map(block => block.text)
+  return []
+}
+
+function promptEvidence(original, prepared) {
+  const reads = []
+  for (const [i, message] of original.entries()) {
+    if (message.role !== "tool") continue
+    for (const [j, part] of message.content.entries()) {
+      if (part.type !== "tool-result" || part.name !== "read" || part.running || !part.id) continue
+      const blocks = textBlocks(part.result)
+      const final = textBlocks(prepared[i].content[j].result)
+      const ranges = []
+      for (const [k, text] of blocks.entries()) {
+        const result = readPage(text)
+        if (!result || typeof final[k] !== "string") continue
+        const rows = new Set(final[k].split("\n").slice(1, result.page.length + 1))
+        for (const [index, row] of result.page.entries()) {
+          if (!rows.has(row)) continue
+          const line = result.start + index
+          if (ranges.at(-1)?.[1] === line - 1) ranges.at(-1)[1] = line
+          else ranges.push([line, line])
+        }
+      }
+      reads.push([part.id, ranges])
+    }
+  }
+  return reads
+}
+
 export async function registerPromptHooks(ctx, directory, dedup = false) {
   const overrides = new Map()
+  const snapshots = new Map()
   const enabled = id => overrides.get(id) ?? dedup
   const log = directory && capture(directory)
-  // The TUI runs in a separate process. Only the selected session's setting
-  // crosses the plugin boundary, and it lasts for the lifetime of this server.
+  // The TUI runs in a separate process. Expose only settings, call IDs and
+  // numbered ranges for the requested session, never the prompt itself.
   if (ctx.rpc) {
+    const sessionID = { type: "string" }
+    const check = async id => {
+      const session = await ctx.session.get({ sessionID: id })
+      if (session.projectID !== ctx.location.project.id) throw new Error("Session outside project")
+    }
     await ctx.rpc.register({
       id: "folio",
       methods: {
+        prompt: {
+          input: {
+            type: "object", required: ["sessionID"], additionalProperties: false,
+            properties: { sessionID },
+          },
+          output: { type: "object", properties: {
+            available: { type: "boolean" },
+            reads: { type: "array", items: { type: "array", items: {} } },
+          } },
+        },
         dedup: {
           input: {
             type: "object", required: ["sessionID"], additionalProperties: false,
@@ -142,20 +192,30 @@ export async function registerPromptHooks(ctx, directory, dedup = false) {
       events: {},
     }, {
       async dedup({ sessionID, enabled: value }) {
-        const session = await ctx.session.get({ sessionID })
-        if (session.projectID !== ctx.location.project.id) throw new Error("Session outside project")
+        await check(sessionID)
         if (value === dedup) overrides.delete(sessionID)
         else if (typeof value === "boolean") overrides.set(sessionID, value)
         return enabled(sessionID)
+      },
+      async prompt({ sessionID }) {
+        await check(sessionID)
+        return snapshots.get(sessionID) ?? { available: false, reads: [] }
       },
     })
   }
   if (!ctx.rpc && !dedup && !log) return
   await ctx.session.hook("context", event => {
     const { sessionID, messages } = event
-    if (enabled(sessionID)) {
+    const deduplicating = enabled(sessionID)
+    if (deduplicating) event.messages = deduplicateReads(messages)
+    if (ctx.rpc) {
+      snapshots.delete(sessionID)
+      snapshots.set(sessionID, { available: true, reads: promptEvidence(messages, event.messages) })
+      // Only the latest request per session is needed, including after it goes idle.
+      if (snapshots.size > 32) snapshots.delete(snapshots.keys().next().value)
+    }
+    if (deduplicating) {
       log?.forget(sessionID)
-      event.messages = deduplicateReads(messages)
       return
     }
     if (!log) return
